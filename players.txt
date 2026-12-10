@@ -1,0 +1,4 @@
+Abdullah 70 2
+Hamza 120 3
+Sarah 60 2
+q 0 1

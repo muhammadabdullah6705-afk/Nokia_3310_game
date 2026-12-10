@@ -1,17 +1,16 @@
 /*
  * Nokia 3310 Style Snake - CS-101 Semester Project
- * Single-player console game demonstrating:
+ *
+ * Demonstrates:
  *   - Arrays (1D & 2D)
- *   - Functions & Recursion
- *   - File Handling
- *   - Pointers & References
- *   - Functions with arrays / pointers
+ *   - Functions & recursion
+ *   - File handling
+ *   - Pointers & references
  *   - Pass by value & pass by reference
  *   - if / switch / loops
  *
- * Controls: W A S D  |  P = pause  |  X = quit to menu
- * Compile (MinGW):  g++ -o snake.exe snake.cpp
- * Compile (MSVC):   cl snake.cpp /Fe:snake.exe
+ * Controls: W A S D (arrows on Windows) | P = pause | X = quit to menu
+ * Build:    g++ -std=c++17 -o snake snake.cpp
  */
 
 #include <iostream>
@@ -19,6 +18,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <cstring>
+#include <cctype>
 
 #ifdef _WIN32
 #include <conio.h>
@@ -31,26 +31,70 @@
 
 using namespace std;
 
-// -------------------- Constants --------------------
-const int WIDTH = 20;
-const int HEIGHT = 15;
-const int MAX_LENGTH = WIDTH * HEIGHT;
-const char* HIGHSCORE_FILE = "highscore.txt";
+// =============================================================================
+// Constants
+// =============================================================================
+const int BOARD_WIDTH = 20;
+const int BOARD_HEIGHT = 15;
+const int MAX_SNAKE_LENGTH = BOARD_WIDTH * BOARD_HEIGHT;
+const int MAX_OBSTACLES = 12;
+const int MAX_PLAYERS = 40;
+const int MAX_NAME_LENGTH = 24;
+const int POINTS_PER_FOOD = 10;
+const int POINTS_PER_LEVEL = 50;
+const int BASE_DELAY_MS = 150;
+const int MIN_DELAY_MS = 55;
+const char* PLAYERS_FILE = "players.txt";
 
-enum Direction { STOP = 0, LEFT, RIGHT, UP, DOWN };
+enum Direction {
+    DIR_STOP = 0,
+    DIR_LEFT,
+    DIR_RIGHT,
+    DIR_UP,
+    DIR_DOWN
+};
 
-// -------------------- Game State --------------------
-char board[HEIGHT][WIDTH];   // 2D array: game grid
-int snakeX[MAX_LENGTH];      // 1D array: snake body X
-int snakeY[MAX_LENGTH];      // 1D array: snake body Y
-int snakeLength;
-int foodX, foodY;
-int score;
-Direction dir;
-bool gameOver;
-bool quitToMenu;
+enum MenuOption {
+    MENU_PLAY = '1',
+    MENU_HOW_TO = '2',
+    MENU_LEADERBOARD = '3',
+    MENU_CONCEPTS = '4',
+    MENU_EXIT = '5'
+};
 
-// -------------------- Cross-platform helpers --------------------
+// =============================================================================
+// Data structures
+// =============================================================================
+struct Point {
+    int x;
+    int y;
+};
+
+struct PlayerRecord {
+    char name[MAX_NAME_LENGTH];
+    int highScore;
+    int highestLevel;
+};
+
+struct GameSession {
+    char board[BOARD_HEIGHT][BOARD_WIDTH];
+    int snakeX[MAX_SNAKE_LENGTH];
+    int snakeY[MAX_SNAKE_LENGTH];
+    int snakeLength;
+    Point food;
+    Point obstacles[MAX_OBSTACLES];
+    int obstacleCount;
+    int score;
+    int level;
+    Direction direction;
+    bool gameOver;
+    bool quitToMenu;
+    char playerName[MAX_NAME_LENGTH];
+};
+
+// =============================================================================
+// Cross-platform helpers
+// =============================================================================
 void clearScreen() {
 #ifdef _WIN32
     system("cls");
@@ -59,45 +103,52 @@ void clearScreen() {
 #endif
 }
 
-void sleepMs(int ms) {
+void sleepMs(int milliseconds) {
 #ifdef _WIN32
-    Sleep(ms);
+    Sleep(milliseconds);
 #else
-    usleep(ms * 1000);
+    usleep(milliseconds * 1000);
 #endif
 }
 
 #ifndef _WIN32
 int kbhitNonBlock() {
-    termios oldt, newt;
-    int ch;
-    int oldf;
-    tcgetattr(STDIN_FILENO, &oldt);
-    newt = oldt;
-    newt.c_lflag &= ~(ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &newt);
-    oldf = fcntl(STDIN_FILENO, F_GETFL, 0);
-    fcntl(STDIN_FILENO, F_SETFL, oldf | O_NONBLOCK);
-    ch = getchar();
-    tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
-    fcntl(STDIN_FILENO, F_SETFL, oldf);
-    if (ch != EOF) {
-        ungetc(ch, stdin);
+    termios oldSettings;
+    termios newSettings;
+    int character;
+    int oldFlags;
+
+    tcgetattr(STDIN_FILENO, &oldSettings);
+    newSettings = oldSettings;
+    newSettings.c_lflag &= ~(ICANON | ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
+    oldFlags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    fcntl(STDIN_FILENO, F_SETFL, oldFlags | O_NONBLOCK);
+
+    character = getchar();
+
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
+    fcntl(STDIN_FILENO, F_SETFL, oldFlags);
+
+    if (character != EOF) {
+        ungetc(character, stdin);
         return 1;
     }
     return 0;
 }
 
 int getchCompat() {
-    termios oldt, newt;
-    int ch;
-    tcgetattr(STDIN_FILENO, &oldt);
-    newt = oldt;
-    newt.c_lflag &= ~(ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &newt);
-    ch = getchar();
-    tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
-    return ch;
+    termios oldSettings;
+    termios newSettings;
+    int character;
+
+    tcgetattr(STDIN_FILENO, &oldSettings);
+    newSettings = oldSettings;
+    newSettings.c_lflag &= ~(ICANON | ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
+    character = getchar();
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
+    return character;
 }
 #endif
 
@@ -117,159 +168,411 @@ int readKey() {
 #endif
 }
 
-// -------------------- File Handling --------------------
-// Load high score from file (returns 0 if file missing)
-int loadHighScore() {
-    ifstream file(HIGHSCORE_FILE);
-    int high = 0;
-    if (file.is_open()) {
-        file >> high;
-        file.close();
-    }
-    return high;
+void waitForKey() {
+    cout << "  Press any key to continue...\n";
+    readKey();
 }
 
-// Save high score if beaten (pass by reference for clarity)
-void saveHighScore(int& currentScore) {
-    int high = loadHighScore();
-    if (currentScore > high) {
-        ofstream file(HIGHSCORE_FILE);
-        if (file.is_open()) {
-            file << currentScore;
-            file.close();
-            cout << "  New high score saved!\n";
-        }
-    }
+// =============================================================================
+// Utility helpers (pointers, references, value)
+// =============================================================================
+void swapInt(int* first, int* second) {
+    int temporary = *first;
+    *first = *second;
+    *second = temporary;
 }
 
-// -------------------- Recursion --------------------
-// Recursively print snake segment coordinates (tail -> head)
-void printSnakeSegments(const int* x, const int* y, int index) {
-    if (index < 0)
+void swapPlayerRecords(PlayerRecord* first, PlayerRecord* second) {
+    PlayerRecord temporary = *first;
+    *first = *second;
+    *second = temporary;
+}
+
+void trimTrailingNewline(char* text) {
+    if (text == NULL) {
         return;
-    printSnakeSegments(x, y, index - 1);
-    cout << "(" << x[index] << "," << y[index] << ") ";
-}
-
-// Find the maximum in a score history array using iteration
-int findMaxIterative(const int* arr, int n) {
-    int maxValue = arr[0];
-    for (int i = 1; i < n; i++) {
-        if (arr[i] > maxValue)
-            maxValue = arr[i];
     }
-    return maxValue;
+
+    size_t length = strlen(text);
+    while (length > 0 && (text[length - 1] == '\n' || text[length - 1] == '\r')) {
+        text[length - 1] = '\0';
+        length--;
+    }
 }
 
-// -------------------- Pointer / array helpers --------------------
-// Clear board using pointer to 2D array row
-void clearBoard(char boardGrid[][WIDTH]) {
-    for (int i = 0; i < HEIGHT; i++) {
-        for (int j = 0; j < WIDTH; j++) {
-            boardGrid[i][j] = ' ';
+bool isBlankName(const char* name) {
+    if (name == NULL || name[0] == '\0') {
+        return true;
+    }
+
+    for (int index = 0; name[index] != '\0'; index++) {
+        if (!isspace(static_cast<unsigned char>(name[index]))) {
+            return false;
         }
     }
+    return true;
 }
 
-// Place snake and food onto the board (function with arrays)
-void placeEntities(char boardGrid[][WIDTH], const int* sx, const int* sy, int length,
-                   int fx, int fy) {
-    clearBoard(boardGrid);
-    for (int i = 0; i < length; i++) {
-        if (sx[i] >= 0 && sx[i] < WIDTH && sy[i] >= 0 && sy[i] < HEIGHT) {
-            boardGrid[sy[i]][sx[i]] = (i == 0) ? 'O' : 'o';
-        }
+void copyPlayerName(char* destination, const char* source) {
+    strncpy(destination, source, MAX_NAME_LENGTH - 1);
+    destination[MAX_NAME_LENGTH - 1] = '\0';
+}
+
+int calculateLevel(int score) {
+    return (score / POINTS_PER_LEVEL) + 1;
+}
+
+int getDelayForLevel(int level) {
+    int delay = BASE_DELAY_MS - ((level - 1) * 12);
+    if (delay < MIN_DELAY_MS) {
+        delay = MIN_DELAY_MS;
     }
-    if (fx >= 0 && fx < WIDTH && fy >= 0 && fy < HEIGHT)
-        boardGrid[fy][fx] = '*';
+    return delay;
 }
 
-// Swap two ints via pointers
-void swapInt(int* a, int* b) {
-    int temp = *a;
-    *a = *b;
-    *b = temp;
+int obstacleCountForLevel(int level) {
+    int count = level - 1;
+    if (count < 0) {
+        count = 0;
+    }
+    if (count > MAX_OBSTACLES) {
+        count = MAX_OBSTACLES;
+    }
+    return count;
 }
 
-// Grow snake: update length via pointer
+// Recursively print snake segment coordinates from head index down to 0
+void printSnakeSegments(const int* snakeX, const int* snakeY, int index) {
+    if (index < 0) {
+        return;
+    }
+
+    printSnakeSegments(snakeX, snakeY, index - 1);
+    cout << "(" << snakeX[index] << "," << snakeY[index] << ") ";
+}
+
+// Recursively find the maximum high score in a player array
+int findMaxScoreRecursive(const PlayerRecord* players, int count) {
+    if (count <= 0) {
+        return 0;
+    }
+    if (count == 1) {
+        return players[0].highScore;
+    }
+
+    int restMax = findMaxScoreRecursive(players, count - 1);
+    if (players[count - 1].highScore > restMax) {
+        return players[count - 1].highScore;
+    }
+    return restMax;
+}
+
+void addBonusByValue(int points) {
+    points += 5;
+}
+
+void addBonusByReference(int& points) {
+    points += 5;
+}
+
 void growSnake(int* length) {
     (*length)++;
 }
 
-// -------------------- Game setup --------------------
-void spawnFood(int* fx, int* fy, const int* sx, const int* sy, int length) {
-    bool onSnake;
-    do {
-        *fx = rand() % WIDTH;
-        *fy = rand() % HEIGHT;
-        onSnake = false;
-        for (int i = 0; i < length; i++) {
-            if (sx[i] == *fx && sy[i] == *fy) {
-                onSnake = true;
+// =============================================================================
+// Player records & file handling
+// =============================================================================
+int loadPlayers(PlayerRecord* players, int maxPlayers) {
+    ifstream inputFile(PLAYERS_FILE);
+    int count = 0;
+
+    if (!inputFile.is_open()) {
+        return 0;
+    }
+
+    while (count < maxPlayers) {
+        PlayerRecord record;
+        record.name[0] = '\0';
+        record.highScore = 0;
+        record.highestLevel = 1;
+
+        if (!(inputFile >> record.name >> record.highScore >> record.highestLevel)) {
+            break;
+        }
+
+        if (isBlankName(record.name)) {
+            continue;
+        }
+
+        players[count] = record;
+        count++;
+    }
+
+    inputFile.close();
+    return count;
+}
+
+void savePlayers(const PlayerRecord* players, int count) {
+    ofstream outputFile(PLAYERS_FILE);
+    if (!outputFile.is_open()) {
+        cout << "  Warning: could not save player records.\n";
+        return;
+    }
+
+    for (int index = 0; index < count; index++) {
+        outputFile << players[index].name << ' '
+                   << players[index].highScore << ' '
+                   << players[index].highestLevel << '\n';
+    }
+
+    outputFile.close();
+}
+
+int findPlayerIndex(const PlayerRecord* players, int count, const char* name) {
+    for (int index = 0; index < count; index++) {
+        if (strcmp(players[index].name, name) == 0) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+bool updateOrAddPlayer(PlayerRecord* players, int* count, const char* name,
+                       int score, int level) {
+    int index = findPlayerIndex(players, *count, name);
+    bool improved = false;
+
+    if (index >= 0) {
+        if (score > players[index].highScore) {
+            players[index].highScore = score;
+            improved = true;
+        }
+        if (level > players[index].highestLevel) {
+            players[index].highestLevel = level;
+            improved = true;
+        }
+        return improved;
+    }
+
+    if (*count >= MAX_PLAYERS) {
+        cout << "  Player list is full. Could not add new player.\n";
+        return false;
+    }
+
+    copyPlayerName(players[*count].name, name);
+    players[*count].highScore = score;
+    players[*count].highestLevel = level;
+    (*count)++;
+    return true;
+}
+
+void sortPlayersByScoreDescending(PlayerRecord* players, int count) {
+    for (int pass = 0; pass < count - 1; pass++) {
+        for (int index = 0; index < count - pass - 1; index++) {
+            if (players[index].highScore < players[index + 1].highScore) {
+                swapPlayerRecords(&players[index], &players[index + 1]);
+            }
+        }
+    }
+}
+
+void readPlayerName(char* nameBuffer) {
+    while (true) {
+        cout << "  Enter player name (max " << (MAX_NAME_LENGTH - 1) << " chars): ";
+        cin.getline(nameBuffer, MAX_NAME_LENGTH);
+        trimTrailingNewline(nameBuffer);
+
+        if (isBlankName(nameBuffer)) {
+            cout << "  Name cannot be empty.\n";
+            continue;
+        }
+
+        bool valid = true;
+        for (int index = 0; nameBuffer[index] != '\0'; index++) {
+            unsigned char character = static_cast<unsigned char>(nameBuffer[index]);
+            if (!(isalnum(character) || character == '_')) {
+                valid = false;
                 break;
             }
         }
-    } while (onSnake);
-}
 
-void initGame() {
-    snakeLength = 3;
-    snakeX[0] = WIDTH / 2;
-    snakeY[0] = HEIGHT / 2;
-    snakeX[1] = snakeX[0] - 1;
-    snakeY[1] = snakeY[0];
-    snakeX[2] = snakeX[0] - 2;
-    snakeY[2] = snakeY[0];
-
-    score = 0;
-    dir = RIGHT;
-    gameOver = false;
-    quitToMenu = false;
-
-    spawnFood(&foodX, &foodY, snakeX, snakeY, snakeLength);
-}
-
-// -------------------- Drawing --------------------
-void drawBoard(const char boardGrid[][WIDTH], int currentScore, int highScore) {
-    clearScreen();
-    cout << "========== NOKIA SNAKE ==========\n";
-    cout << " Score: " << currentScore << "   High: " << highScore << "\n";
-    cout << "=================================\n";
-
-    cout << "+";
-    for (int j = 0; j < WIDTH; j++) cout << "-";
-    cout << "+\n";
-
-    for (int i = 0; i < HEIGHT; i++) {
-        cout << "|";
-        for (int j = 0; j < WIDTH; j++) {
-            cout << boardGrid[i][j];
+        if (!valid) {
+            cout << "  Use letters, numbers, or underscore only (no spaces).\n";
+            continue;
         }
-        cout << "|\n";
+
+        break;
+    }
+}
+
+// =============================================================================
+// Board / spawn helpers
+// =============================================================================
+bool pointEquals(const Point& first, const Point& second) {
+    return first.x == second.x && first.y == second.y;
+}
+
+bool isOnSnake(const Point& point, const int* snakeX, const int* snakeY, int length) {
+    for (int index = 0; index < length; index++) {
+        if (snakeX[index] == point.x && snakeY[index] == point.y) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isOnObstacle(const Point& point, const Point* obstacles, int obstacleCount) {
+    for (int index = 0; index < obstacleCount; index++) {
+        if (pointEquals(point, obstacles[index])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isCellFree(const Point& point, const int* snakeX, const int* snakeY, int length,
+                const Point* obstacles, int obstacleCount, const Point* food) {
+    if (point.x < 0 || point.x >= BOARD_WIDTH || point.y < 0 || point.y >= BOARD_HEIGHT) {
+        return false;
+    }
+    if (isOnSnake(point, snakeX, snakeY, length)) {
+        return false;
+    }
+    if (isOnObstacle(point, obstacles, obstacleCount)) {
+        return false;
+    }
+    if (food != NULL && pointEquals(point, *food)) {
+        return false;
+    }
+    return true;
+}
+
+void spawnFood(Point* food, const int* snakeX, const int* snakeY, int length,
+               const Point* obstacles, int obstacleCount) {
+    Point candidate;
+    int attempts = 0;
+
+    do {
+        candidate.x = rand() % BOARD_WIDTH;
+        candidate.y = rand() % BOARD_HEIGHT;
+        attempts++;
+        if (attempts > 500) {
+            break;
+        }
+    } while (!isCellFree(candidate, snakeX, snakeY, length, obstacles, obstacleCount, NULL));
+
+    *food = candidate;
+}
+
+void spawnObstacles(Point* obstacles, int* obstacleCount, int level,
+                    const int* snakeX, const int* snakeY, int length,
+                    const Point& food) {
+    *obstacleCount = obstacleCountForLevel(level);
+
+    for (int index = 0; index < *obstacleCount; index++) {
+        Point candidate;
+        int attempts = 0;
+
+        do {
+            candidate.x = rand() % BOARD_WIDTH;
+            candidate.y = rand() % BOARD_HEIGHT;
+            attempts++;
+            if (attempts > 500) {
+                candidate.x = -1;
+                candidate.y = -1;
+                break;
+            }
+        } while (!isCellFree(candidate, snakeX, snakeY, length, obstacles, index, &food));
+
+        obstacles[index] = candidate;
+    }
+}
+
+void clearBoard(char board[][BOARD_WIDTH]) {
+    for (int row = 0; row < BOARD_HEIGHT; row++) {
+        for (int column = 0; column < BOARD_WIDTH; column++) {
+            board[row][column] = ' ';
+        }
+    }
+}
+
+void placeEntities(char board[][BOARD_WIDTH], const GameSession& session) {
+    clearBoard(board);
+
+    for (int index = 0; index < session.obstacleCount; index++) {
+        int x = session.obstacles[index].x;
+        int y = session.obstacles[index].y;
+        if (x >= 0 && x < BOARD_WIDTH && y >= 0 && y < BOARD_HEIGHT) {
+            board[y][x] = '#';
+        }
     }
 
-    cout << "+";
-    for (int j = 0; j < WIDTH; j++) cout << "-";
-    cout << "+\n";
-    cout << " W/A/S/D move | P pause | X quit\n";
+    for (int index = 0; index < session.snakeLength; index++) {
+        int x = session.snakeX[index];
+        int y = session.snakeY[index];
+        if (x >= 0 && x < BOARD_WIDTH && y >= 0 && y < BOARD_HEIGHT) {
+            board[y][x] = (index == 0) ? 'O' : 'o';
+        }
+    }
+
+    if (session.food.x >= 0 && session.food.x < BOARD_WIDTH &&
+        session.food.y >= 0 && session.food.y < BOARD_HEIGHT) {
+        board[session.food.y][session.food.x] = '*';
+    }
 }
 
-// -------------------- Input (pass direction by reference) --------------------
-void handleInput(Direction& currentDir, bool& over, bool& quit) {
-    if (!keyPressed())
+// =============================================================================
+// Game setup, input, movement
+// =============================================================================
+void initGame(GameSession& session, const char* playerName) {
+    copyPlayerName(session.playerName, playerName);
+
+    session.snakeLength = 3;
+    session.snakeX[0] = BOARD_WIDTH / 2;
+    session.snakeY[0] = BOARD_HEIGHT / 2;
+    session.snakeX[1] = session.snakeX[0] - 1;
+    session.snakeY[1] = session.snakeY[0];
+    session.snakeX[2] = session.snakeX[0] - 2;
+    session.snakeY[2] = session.snakeY[0];
+
+    session.score = 0;
+    session.level = 1;
+    session.direction = DIR_RIGHT;
+    session.gameOver = false;
+    session.quitToMenu = false;
+    session.obstacleCount = 0;
+
+    spawnFood(&session.food, session.snakeX, session.snakeY, session.snakeLength,
+              session.obstacles, session.obstacleCount);
+    spawnObstacles(session.obstacles, &session.obstacleCount, session.level,
+                   session.snakeX, session.snakeY, session.snakeLength, session.food);
+}
+
+void handleInput(Direction& currentDirection, bool& gameOver, bool& quitToMenu) {
+    if (!keyPressed()) {
         return;
+    }
 
     int key = readKey();
-    // Handle Windows arrow keys (two-byte: 224 then code)
+
 #ifdef _WIN32
     if (key == 224 || key == 0) {
         key = readKey();
         switch (key) {
-            case 72: key = 'w'; break;
-            case 80: key = 's'; break;
-            case 75: key = 'a'; break;
-            case 77: key = 'd'; break;
-            default: return;
+            case 72:
+                key = 'w';
+                break;
+            case 80:
+                key = 's';
+                break;
+            case 75:
+                key = 'a';
+                break;
+            case 77:
+                key = 'd';
+                break;
+            default:
+                return;
         }
     }
 #endif
@@ -277,19 +580,27 @@ void handleInput(Direction& currentDir, bool& over, bool& quit) {
     switch (key) {
         case 'a':
         case 'A':
-            if (currentDir != RIGHT) currentDir = LEFT;
+            if (currentDirection != DIR_RIGHT) {
+                currentDirection = DIR_LEFT;
+            }
             break;
         case 'd':
         case 'D':
-            if (currentDir != LEFT) currentDir = RIGHT;
+            if (currentDirection != DIR_LEFT) {
+                currentDirection = DIR_RIGHT;
+            }
             break;
         case 'w':
         case 'W':
-            if (currentDir != DOWN) currentDir = UP;
+            if (currentDirection != DIR_DOWN) {
+                currentDirection = DIR_UP;
+            }
             break;
         case 's':
         case 'S':
-            if (currentDir != UP) currentDir = DOWN;
+            if (currentDirection != DIR_UP) {
+                currentDirection = DIR_DOWN;
+            }
             break;
         case 'p':
         case 'P':
@@ -298,215 +609,332 @@ void handleInput(Direction& currentDir, bool& over, bool& quit) {
             break;
         case 'x':
         case 'X':
-            over = true;
-            quit = true;
+            gameOver = true;
+            quitToMenu = true;
             break;
         default:
             break;
     }
 }
 
-// -------------------- Logic --------------------
-// Move snake: arrays passed to function; score/length by reference
-void moveSnake(int* sx, int* sy, int& length, Direction currentDir,
-               int& fx, int& fy, int& currentScore, bool& over) {
-    // Shift body from tail to head
-    for (int i = length - 1; i > 0; i--) {
-        sx[i] = sx[i - 1];
-        sy[i] = sy[i - 1];
-    }
-
-    // Move head (pass-by-value used for direction)
-    switch (currentDir) {
-        case LEFT:  sx[0]--; break;
-        case RIGHT: sx[0]++; break;
-        case UP:    sy[0]--; break;
-        case DOWN:  sy[0]++; break;
-        case STOP:  break;
-    }
-
-    // Wall collision
-    if (sx[0] < 0 || sx[0] >= WIDTH || sy[0] < 0 || sy[0] >= HEIGHT) {
-        over = true;
+void applyLevelProgress(GameSession& session) {
+    int newLevel = calculateLevel(session.score);
+    if (newLevel == session.level) {
         return;
     }
 
-    // Self collision
-    for (int i = 1; i < length; i++) {
-        if (sx[0] == sx[i] && sy[0] == sy[i]) {
-            over = true;
+    session.level = newLevel;
+    spawnObstacles(session.obstacles, &session.obstacleCount, session.level,
+                   session.snakeX, session.snakeY, session.snakeLength, session.food);
+
+    // Ensure food is not sitting on a new obstacle
+    if (isOnObstacle(session.food, session.obstacles, session.obstacleCount)) {
+        spawnFood(&session.food, session.snakeX, session.snakeY, session.snakeLength,
+                  session.obstacles, session.obstacleCount);
+    }
+}
+
+void moveSnake(GameSession& session) {
+    for (int index = session.snakeLength - 1; index > 0; index--) {
+        session.snakeX[index] = session.snakeX[index - 1];
+        session.snakeY[index] = session.snakeY[index - 1];
+    }
+
+    switch (session.direction) {
+        case DIR_LEFT:
+            session.snakeX[0]--;
+            break;
+        case DIR_RIGHT:
+            session.snakeX[0]++;
+            break;
+        case DIR_UP:
+            session.snakeY[0]--;
+            break;
+        case DIR_DOWN:
+            session.snakeY[0]++;
+            break;
+        case DIR_STOP:
+            break;
+    }
+
+    if (session.snakeX[0] < 0 || session.snakeX[0] >= BOARD_WIDTH ||
+        session.snakeY[0] < 0 || session.snakeY[0] >= BOARD_HEIGHT) {
+        session.gameOver = true;
+        return;
+    }
+
+    for (int index = 1; index < session.snakeLength; index++) {
+        if (session.snakeX[0] == session.snakeX[index] &&
+            session.snakeY[0] == session.snakeY[index]) {
+            session.gameOver = true;
             return;
         }
     }
 
-    // Eat food
-    if (sx[0] == fx && sy[0] == fy) {
-        growSnake(&length);
-        if (length < MAX_LENGTH) {
-            sx[length - 1] = sx[length - 2];
-            sy[length - 1] = sy[length - 2];
+    Point head;
+    head.x = session.snakeX[0];
+    head.y = session.snakeY[0];
+    if (isOnObstacle(head, session.obstacles, session.obstacleCount)) {
+        session.gameOver = true;
+        return;
+    }
+
+    if (session.snakeX[0] == session.food.x && session.snakeY[0] == session.food.y) {
+        growSnake(&session.snakeLength);
+        if (session.snakeLength < MAX_SNAKE_LENGTH) {
+            session.snakeX[session.snakeLength - 1] = session.snakeX[session.snakeLength - 2];
+            session.snakeY[session.snakeLength - 1] = session.snakeY[session.snakeLength - 2];
         }
-        currentScore += 10;
-        spawnFood(&fx, &fy, sx, sy, length);
+
+        session.score += POINTS_PER_FOOD;
+        applyLevelProgress(session);
+        spawnFood(&session.food, session.snakeX, session.snakeY, session.snakeLength,
+                  session.obstacles, session.obstacleCount);
     }
 }
 
-// Speed based on score (pass by value)
-int getDelayMs(int currentScore) {
-    int delay = 150 - (currentScore / 50) * 10;
-    if (delay < 60)
-        delay = 60;
-    return delay;
+// =============================================================================
+// Drawing & screens
+// =============================================================================
+void drawBoard(const GameSession& session, int personalBest) {
+    clearScreen();
+    cout << "============== NOKIA SNAKE ==============\n";
+    cout << " Player: " << session.playerName
+         << "   Score: " << session.score
+         << "   Level: " << session.level << "\n";
+    cout << " Best: " << personalBest
+         << "   Obstacles: " << session.obstacleCount << "\n";
+    cout << "=========================================\n";
+
+    cout << '+';
+    for (int column = 0; column < BOARD_WIDTH; column++) {
+        cout << '-';
+    }
+    cout << "+\n";
+
+    for (int row = 0; row < BOARD_HEIGHT; row++) {
+        cout << '|';
+        for (int column = 0; column < BOARD_WIDTH; column++) {
+            cout << session.board[row][column];
+        }
+        cout << "|\n";
+    }
+
+    cout << '+';
+    for (int column = 0; column < BOARD_WIDTH; column++) {
+        cout << '-';
+    }
+    cout << "+\n";
+    cout << " W/A/S/D move | P pause | X quit\n";
+    cout << " O head  o body  * food  # obstacle\n";
 }
 
-// -------------------- Screens --------------------
 void showBanner() {
     clearScreen();
     cout << "\n";
-    cout << "  ##############################\n";
-    cout << "  #                            #\n";
-    cout << "  #      N O K I A  S N A K E  #\n";
-    cout << "  #         CS-101 Project     #\n";
-    cout << "  #                            #\n";
-    cout << "  ##############################\n\n";
+    cout << "  ################################\n";
+    cout << "  #                              #\n";
+    cout << "  #      N O K I A  S N A K E    #\n";
+    cout << "  #        CS-101 Project        #\n";
+    cout << "  #                              #\n";
+    cout << "  ################################\n\n";
 }
 
 void showHowToPlay() {
     clearScreen();
-    cout << "========== HOW TO PLAY ==========\n\n";
-    cout << "  Eat * food to grow and score.\n";
-    cout << "  Avoid walls and your own body.\n\n";
-    cout << "  W - Up\n";
-    cout << "  S - Down\n";
-    cout << "  A - Left\n";
-    cout << "  D - Right\n";
-    cout << "  P - Pause\n";
-    cout << "  X - Quit to menu\n\n";
-    cout << "  Press any key to return...\n";
-    readKey();
+    cout << "============== HOW TO PLAY ==============\n\n";
+    cout << "  Enter a username, then guide the snake.\n";
+    cout << "  Eat * food to grow, score points, and level up.\n";
+    cout << "  Every " << POINTS_PER_LEVEL << " points raises your level.\n";
+    cout << "  Higher levels move faster and add # obstacles.\n\n";
+    cout << "  Avoid walls, your body, and obstacles.\n\n";
+    cout << "  W - Up       S - Down\n";
+    cout << "  A - Left     D - Right\n";
+    cout << "  P - Pause    X - Quit to menu\n\n";
+    waitForKey();
 }
 
-void showHighScore() {
+void showLeaderboard() {
+    PlayerRecord players[MAX_PLAYERS];
+    int count = loadPlayers(players, MAX_PLAYERS);
+
     clearScreen();
-    int high = loadHighScore();
-    cout << "========== HIGH SCORE ==========\n\n";
-    cout << "  Best score: " << high << "\n\n";
+    cout << "============== LEADERBOARD ==============\n\n";
 
-    // Demonstrate finding the maximum in a sample score history
-    int sample[] = { high, high / 2, high / 3, 20, 10 };
-    int n = 5;
-    cout << "  Sample score list max (iteration): "
-         << findMaxIterative(sample, n) << "\n\n";
-    cout << "  Press any key to return...\n";
-    readKey();
-}
-
-void runGame() {
-    initGame();
-    int highScore = loadHighScore();
-
-    while (!gameOver) {
-        placeEntities(board, snakeX, snakeY, snakeLength, foodX, foodY);
-        drawBoard(board, score, highScore);
-        handleInput(dir, gameOver, quitToMenu);
-        if (gameOver)
-            break;
-        moveSnake(snakeX, snakeY, snakeLength, dir, foodX, foodY, score, gameOver);
-        sleepMs(getDelayMs(score));
+    if (count == 0) {
+        cout << "  No player records yet. Play a game first!\n\n";
+        waitForKey();
+        return;
     }
 
-    clearScreen();
-    cout << "\n  ========== GAME OVER ==========\n";
-    cout << "  Final score: " << score << "\n";
-    cout << "  Snake length: " << snakeLength << "\n";
-    cout << "  Body segments: ";
-    printSnakeSegments(snakeX, snakeY, snakeLength - 1);
-    cout << "\n\n";
+    sortPlayersByScoreDescending(players, count);
 
-    if (!quitToMenu)
-        saveHighScore(score);
+    cout << "  Rank  Name                      Score  Level\n";
+    cout << "  ----  ------------------------  -----  -----\n";
 
-    cout << "  Press any key to return to menu...\n";
-    readKey();
-}
+    int shown = count;
+    if (shown > 10) {
+        shown = 10;
+    }
 
-// Demo: pass-by-value does not change original
-void addBonusByValue(int points) {
-    points += 5;  // only local copy changes
-}
+    for (int index = 0; index < shown; index++) {
+        cout << "  " << (index + 1);
+        if (index + 1 < 10) {
+            cout << "   ";
+        } else {
+            cout << "  ";
+        }
 
-// Demo: pass-by-reference changes original
-void addBonusByReference(int& points) {
-    points += 5;
+        cout << players[index].name;
+        int namePadding = MAX_NAME_LENGTH - static_cast<int>(strlen(players[index].name));
+        for (int space = 0; space < namePadding; space++) {
+            cout << ' ';
+        }
+
+        cout << "  " << players[index].highScore
+             << "     " << players[index].highestLevel << "\n";
+    }
+
+    cout << "\n  Overall best score (recursion): "
+         << findMaxScoreRecursive(players, count) << "\n\n";
+    waitForKey();
 }
 
 void showConceptsDemo() {
     clearScreen();
-    cout << "=== Quick concept demo (for viva) ===\n\n";
+    cout << "========= CONCEPTS DEMO (viva) =========\n\n";
 
     int demoScore = 10;
-    cout << " Start score: " << demoScore << "\n";
+    cout << "  Start score: " << demoScore << "\n";
 
     addBonusByValue(demoScore);
-    cout << " After pass-by-value (+5): " << demoScore << " (unchanged)\n";
+    cout << "  After pass-by-value (+5): " << demoScore << " (unchanged)\n";
 
     addBonusByReference(demoScore);
-    cout << " After pass-by-reference (+5): " << demoScore << " (changed)\n";
+    cout << "  After pass-by-reference (+5): " << demoScore << " (changed)\n";
 
-    int a = 3, b = 7;
-    cout << " Before swap via pointers: a=" << a << " b=" << b << "\n";
-    swapInt(&a, &b);
-    cout << " After  swap via pointers: a=" << a << " b=" << b << "\n\n";
+    int first = 3;
+    int second = 7;
+    cout << "  Before swap via pointers: a=" << first << " b=" << second << "\n";
+    swapInt(&first, &second);
+    cout << "  After  swap via pointers: a=" << first << " b=" << second << "\n\n";
 
-    cout << " Press any key to return...\n";
-    readKey();
+    waitForKey();
 }
 
-// -------------------- Menu (switch + loop) --------------------
+void runGame() {
+    char playerName[MAX_NAME_LENGTH];
+    GameSession session;
+    PlayerRecord players[MAX_PLAYERS];
+    int playerCount = loadPlayers(players, MAX_PLAYERS);
+
+    clearScreen();
+    cout << "============== NEW GAME ==============\n\n";
+    readPlayerName(playerName);
+
+    int existingIndex = findPlayerIndex(players, playerCount, playerName);
+    int personalBest = 0;
+    int personalBestLevel = 1;
+
+    if (existingIndex >= 0) {
+        personalBest = players[existingIndex].highScore;
+        personalBestLevel = players[existingIndex].highestLevel;
+        cout << "\n  Welcome back, " << playerName << "!\n";
+        cout << "  Your best score: " << personalBest
+             << " | Highest level: " << personalBestLevel << "\n";
+    } else {
+        cout << "\n  New player registered: " << playerName << "\n";
+    }
+    sleepMs(900);
+
+    initGame(session, playerName);
+
+    while (!session.gameOver) {
+        placeEntities(session.board, session);
+        drawBoard(session, personalBest);
+        handleInput(session.direction, session.gameOver, session.quitToMenu);
+        if (session.gameOver) {
+            break;
+        }
+        moveSnake(session);
+        sleepMs(getDelayForLevel(session.level));
+    }
+
+    if (!session.quitToMenu) {
+        updateOrAddPlayer(players, &playerCount, session.playerName,
+                          session.score, session.level);
+        savePlayers(players, playerCount);
+
+        int playerIndex = findPlayerIndex(players, playerCount, session.playerName);
+        personalBest = (playerIndex >= 0) ? players[playerIndex].highScore : session.score;
+        int topScore = findMaxScoreRecursive(players, playerCount);
+
+        clearScreen();
+        cout << "\n  ============ GAME OVER ============\n";
+        cout << "  Current score: " << session.score << "\n";
+        cout << "  Best score: " << personalBest << "\n";
+        cout << "  Top score: " << topScore << "\n\n";
+        cout << "  Press any key to go to main menu...\n";
+        readKey();
+    } else {
+        clearScreen();
+        cout << "\n  ============ GAME OVER ============\n";
+        cout << "  Player: " << session.playerName << "\n";
+        cout << "  Final score: " << session.score << "\n";
+        cout << "  Level reached: " << session.level << "\n";
+        cout << "  Snake length: " << session.snakeLength << "\n";
+        cout << "  Body segments: ";
+        printSnakeSegments(session.snakeX, session.snakeY, session.snakeLength - 1);
+        cout << "\n\n";
+        cout << "  Quit early - score not saved.\n";
+        cout << "\n  Press any key to go to main menu...\n";
+        readKey();
+    }
+}
+
 void mainMenu() {
     bool running = true;
+
     while (running) {
         showBanner();
         cout << "  1. Play\n";
         cout << "  2. How to Play\n";
-        cout << "  3. High Score\n";
+        cout << "  3. Leaderboard\n";
         cout << "  4. Concepts Demo\n";
         cout << "  5. Exit\n\n";
         cout << "  Choose: ";
 
         char choice;
         cin >> choice;
-
-        // clear leftover newline for getch later
         cin.ignore(10000, '\n');
 
         switch (choice) {
-            case '1':
+            case MENU_PLAY:
                 runGame();
                 break;
-            case '2':
+            case MENU_HOW_TO:
                 showHowToPlay();
                 break;
-            case '3':
-                showHighScore();
+            case MENU_LEADERBOARD:
+                showLeaderboard();
                 break;
-            case '4':
+            case MENU_CONCEPTS:
                 showConceptsDemo();
                 break;
-            case '5':
+            case MENU_EXIT:
                 running = false;
                 cout << "\n  Thanks for playing!\n";
                 break;
             default:
-                cout << "\n  Invalid choice. Press any key...\n";
-                readKey();
+                cout << "\n  Invalid choice.\n";
+                waitForKey();
                 break;
         }
     }
 }
 
 int main() {
-    srand(static_cast<unsigned int>(time(0)));
+    srand(static_cast<unsigned int>(time(NULL)));
     mainMenu();
     return 0;
 }
