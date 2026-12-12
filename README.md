@@ -1,96 +1,133 @@
-# Nokia Snake
+# Nokia 3310 Snake
 
-A terminal-based Snake game inspired by the classic Nokia 3310 game. Guide the snake around the board, eat food to grow and earn points, and avoid walls, your body, and obstacles. Player usernames, scores, and levels are saved between sessions.
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)](https://isocpp.org/)
+[![Build tools](https://img.shields.io/badge/build-g%2B%2B%20%2B%20Make-blue?logo=gnu)](https://www.gnu.org/software/make/)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#requirements)
+[![Game type](https://img.shields.io/badge/type-terminal%20game-2ea44f)](#gameplay)
+[![Course](https://img.shields.io/badge/course-CS--101-orange)](#project-concepts)
 
-The project demonstrates introductory C++ concepts: arrays, structs, functions, recursion, pointers, references, loops, and file handling.
+A classic Snake game for the terminal, built as a CS-101 semester project. Guide the snake around a 20 × 15 board, collect food, avoid collisions, and try to beat the saved high scores.
 
 ## Features
 
-- Nokia-style terminal board (20 × 15) with menus and classic Snake visuals.
-- Player usernames with personal best score and highest level.
-- Classic Snake gameplay: eat `*` food, grow, and score points.
-- Level progression every 50 points; higher levels move faster.
-- Obstacles (`#`) appear as levels increase.
-- Leaderboard of top players (name, score, level).
-- Pause (`P`) and quit to menu (`X`).
-- Persistent records stored in `players.txt`.
-
-## Controls
-
-| Key | Action |
-|-----|--------|
-| W / ↑ | Up |
-| S / ↓ | Down |
-| A / ← | Left |
-| D / → | Right |
-| P | Pause |
-| X | Quit current game |
-
-Arrow keys work on Windows builds.
+- **Classic Snake gameplay** with a growing snake and keyboard controls.
+- **Player profiles** that save each player's best score and highest level.
+- **Progressive difficulty:** levels advance every 50 points, the snake speeds up, and obstacles are added.
+- **Leaderboard** showing the top 10 saved players and the overall highest score.
+- **Game screens:** title menu, instructions, leaderboard, concepts demo, and game-over screen.
+- **Cross-platform input:** WASD on all supported builds; arrow keys are also supported on Windows.
+- **Persistent data** stored in `players.txt` in the current working directory.
 
 ## Requirements
 
-- A C++ compiler with C++17 support (`g++` recommended).
-- An interactive terminal for keyboard input.
-- `make` is optional (macOS/Linux).
+- A C++ compiler with C++17 support. `g++` is used by the included Makefile.
+- An interactive terminal that accepts keyboard input.
+- `make` for the Makefile commands on macOS or Linux.
 
-## Build and Run
+On macOS and Linux, launch the game from Terminal so it can read key presses. Windows builds can be compiled with MinGW-w64 or another compiler that supports the Windows console APIs used by the game.
+
+## Build and run
 
 ### macOS or Linux
+
+From the project directory:
 
 ```sh
 make
 ./snake
 ```
 
-Or:
+The Makefile also provides a combined run command:
+
+```sh
+make run
+```
+
+To compile without `make`:
 
 ```sh
 g++ -std=c++17 -o snake snake.cpp
 ./snake
 ```
 
-### Windows (MinGW)
+### Windows with MinGW
 
-```sh
+From Command Prompt or PowerShell:
+
+```powershell
 g++ -std=c++17 -o snake.exe snake.cpp
 .\snake.exe
 ```
 
-## How to Play
+## Controls
 
-1. Choose **Play** and enter a username (letters, numbers, underscore).
-2. Steer the snake and eat food (`*`) for +10 points.
-3. Every 50 points you advance a level; speed rises and obstacles (`#`) are added.
-4. Hitting a wall, yourself, or an obstacle ends the game.
-5. Your best score and highest level are saved automatically (unless you quit with **X**).
+| Key | Action |
+| --- | --- |
+| `W` / `A` / `S` / `D` | Move up / left / down / right |
+| Arrow keys | Move (Windows builds) |
+| `P` | Pause; press a key to resume |
+| `X` | Quit the current game without saving that run's score |
 
-Menu options: **Play**, **How to Play**, **Leaderboard**, **Concepts Demo**, **Exit**.
+## Gameplay
 
-## Saved Data
+1. Select **Play** from the menu and enter a username using letters, numbers, or underscores.
+2. Move the snake to collect `*` food. Each food adds 10 points and one body segment.
+3. Every 50 points advances the level. Higher levels increase the game speed and add obstacles (`#`), up to 12.
+4. Avoid the board edges, the snake's body, and obstacles. A collision ends the game.
+5. After a loss, the game displays the current score, personal best, and overall top score. Press any key to return to the menu.
+6. Scores are saved after a loss. Using `X` exits the run without saving its score.
 
-Player records are stored in `players.txt` as:
+### Board symbols
+
+| Symbol | Meaning |
+| --- | --- |
+| `O` | Snake's head |
+| `o` | Snake's body |
+| `*` | Food |
+| `#` | Obstacle |
+
+## Saved player data
+
+Player records are read from and written to `players.txt`. Each line contains a username, high score, and highest level, separated by spaces:
 
 ```text
 Name Score HighestLevel
 ```
 
-Example:
+For example:
 
 ```text
-Ali 120 3
-Sara 80 2
+Hamza 120 3
+Abdullah 40 1
 ```
 
-The older single-value `highscore.txt` is no longer used.
+The file is created when a game result is saved. The older `highscore.txt` file is not used by the current game.
 
-## Project Files
+## Project concepts
 
-- `snake.cpp` — game implementation
-- `makefile` — build / run / clean targets
-- `players.txt` — created automatically when scores are saved
+The project demonstrates:
 
-## Clean
+- Fixed-size one-dimensional and two-dimensional arrays
+- Structs and enums
+- Functions, parameters, and return values
+- Pointers and references, including pass-by-value and pass-by-reference
+- Recursion for snake-segment output and finding the highest score
+- Loops, conditionals, and `switch` statements
+- File input/output for persistent player records
+- Randomized food and obstacle placement
+
+## Project files
+
+| File | Purpose |
+| --- | --- |
+| `snake.cpp` | Game implementation |
+| `makefile` | Build, run, and clean targets |
+| `players.txt` | Saved player records; created when a result is saved |
+| `text.txt` | Feature and programming-concept summary |
+
+## Clean build output
+
+Remove the compiled executable with:
 
 ```sh
 make clean
